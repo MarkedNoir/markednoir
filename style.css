@@ -97,11 +97,10 @@ a {
   justify-content: space-between;
 }
 
-.nav-logo {
-  font-size: 1.1rem;
-  font-weight: 800;
-  letter-spacing: 0.28em;
-  text-transform: uppercase;
+.nav-logo img {
+  max-height: 48px;
+  width: 72px;
+  object-fit: fill;
 }
 
 .nav-links {
