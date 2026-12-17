@@ -68,6 +68,7 @@ const lightbox = document.getElementById("lightbox");
 const lightboxImageContainer = document.getElementById("lightboxImageContainer");
 const lightboxTitle = document.getElementById("lightboxTitle");
 const lightboxClose = document.getElementById("lightboxClose");
+const lightboxBottomBar = document.querySelector(".lightbox-bottom-bar");
 
 const playAllBtn = document.getElementById("playAllBtn");
 const lightboxPrev = document.getElementById("lightboxPrev");
@@ -78,14 +79,71 @@ let visibleCards = [];
 let currentIndex = 0;
 let isPlaying = false;
 let slideInterval = null;
-let isAnimating = false; // Prevents fast-clicking from breaking the stack
-const SLIDE_TIME = 4500; // 4.5 seconds per photo
+let isAnimating = false;
+let controlsTimeout = null;
+const SLIDE_TIME = 4500;
+const CONTROLS_HIDE_DELAY = 3000;
 
 function updateVisibleCards() {
   visibleCards = Array.from(galleryCards).filter((card) => !card.classList.contains("hidden"));
 }
 
-// Display a photo, sliding it over while the current one fades
+// --- Auto-Hide Controls ---
+function resetControlsTimer() {
+  clearTimeout(controlsTimeout);
+  if (!lightbox.classList.contains("open")) return;
+
+  controlsTimeout = setTimeout(() => {
+    // Keep the bar visible if a desktop cursor is resting directly on it
+    if (lightboxBottomBar && lightboxBottomBar.matches(":hover")) return;
+    lightbox.classList.add("controls-hidden");
+  }, CONTROLS_HIDE_DELAY);
+}
+
+function showControls() {
+  lightbox.classList.remove("controls-hidden");
+  resetControlsTimer();
+}
+
+function hideControls() {
+  clearTimeout(controlsTimeout);
+  lightbox.classList.add("controls-hidden");
+}
+
+// Rotate landscape photos 90deg on portrait phones so they fill the whole screen
+function applySmartOrientation(img) {
+  const isPortraitPhone = window.innerWidth < window.innerHeight && window.innerWidth <= 768;
+  const isLandscapePhoto = img.naturalWidth > img.naturalHeight;
+
+  if (isPortraitPhone && isLandscapePhoto) {
+    img.classList.add("rotated-landscape");
+  } else {
+    img.classList.remove("rotated-landscape");
+  }
+}
+
+// Re-check orientation if the user physically rotates their phone
+window.addEventListener("resize", () => {
+  if (!lightbox.classList.contains("open")) return;
+  lightboxImageContainer.querySelectorAll(".lightbox-layer").forEach(applySmartOrientation);
+});
+
+function enterFullscreen() {
+  if (lightbox.requestFullscreen) {
+    lightbox.requestFullscreen().catch(() => {});
+  } else if (lightbox.webkitRequestFullscreen) {
+    lightbox.webkitRequestFullscreen();
+  }
+}
+
+function exitFullscreen() {
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => {});
+  } else if (document.webkitFullscreenElement) {
+    document.webkitExitFullscreen();
+  }
+}
+
 function showPhoto(index, direction = "next") {
   if (visibleCards.length === 0 || isAnimating) return;
 
@@ -93,7 +151,6 @@ function showPhoto(index, direction = "next") {
   currentIndex = (index + visibleCards.length) % visibleCards.length;
   const card = visibleCards[currentIndex];
 
-  // 1. Create the new image layer
   const newImg = document.createElement("img");
   newImg.className = "lightbox-layer";
 
@@ -106,30 +163,24 @@ function showPhoto(index, direction = "next") {
   newImg.src = card.getAttribute("data-src");
   lightboxTitle.textContent = card.getAttribute("data-title");
 
-  // 2. Wait for the new image to decode
   newImg.onload = () => {
-    // Identify the currently visible photo(s) before dropping the new one in
-    const oldImages = Array.from(lightboxImageContainer.children);
+    applySmartOrientation(newImg);
 
-    // Drop the new photo on top
+    const oldImages = Array.from(lightboxImageContainer.children);
     lightboxImageContainer.appendChild(newImg);
 
     if (isOpening) return;
 
     isAnimating = true;
-
-    // Force browser to register starting positions
     void newImg.offsetWidth;
 
-    // 3. Trigger the slow slide for the NEW photo
-    newImg.className = "lightbox-layer card-center";
+    newImg.classList.remove("card-off-right", "card-off-left");
+    newImg.classList.add("card-center");
 
-    // 4. Trigger the slow fade-out for the OLD photo underneath
     oldImages.forEach((img) => {
       img.classList.add("card-exit-fade");
     });
 
-    // 5. Delete the old photo after the long 900ms transition finishes
     setTimeout(() => {
       oldImages.forEach((img) => img.remove());
       isAnimating = false;
@@ -142,9 +193,23 @@ function showPhoto(index, direction = "next") {
   preloadImg.src = visibleCards[nextIndex].getAttribute("data-src");
 }
 
+function openLightboxAt(index, autoplay = false) {
+  updateVisibleCards();
+  if (visibleCards.length === 0) return;
+
+  showPhoto(index, "next");
+  lightbox.classList.add("open");
+  document.body.style.overflow = "hidden";
+  enterFullscreen();
+  showControls();
+
+  if (autoplay) startSlideshow();
+  else stopSlideshow();
+}
+
 function startSlideshow() {
   isPlaying = true;
-  lightboxPlayToggle.innerHTML = "&#10074;&#10074;"; // Pause icon
+  lightboxPlayToggle.innerHTML = "&#10074;&#10074;";
   clearInterval(slideInterval);
   slideInterval = setInterval(() => {
     showPhoto(currentIndex + 1, "next");
@@ -153,14 +218,16 @@ function startSlideshow() {
 
 function stopSlideshow() {
   isPlaying = false;
-  lightboxPlayToggle.innerHTML = "&#9654;"; // Play icon
+  lightboxPlayToggle.innerHTML = "&#9654;";
   clearInterval(slideInterval);
 }
 
 function closeLightbox() {
-  lightbox.classList.remove("open");
-  document.body.style.overflow = ""; // Unlocks normal website scrolling
+  clearTimeout(controlsTimeout);
+  lightbox.classList.remove("open", "controls-hidden");
+  document.body.style.overflow = "";
   stopSlideshow();
+  exitFullscreen();
   setTimeout(() => {
     lightboxImageContainer.innerHTML = "";
     isAnimating = false;
@@ -172,43 +239,63 @@ galleryCards.forEach((card) => {
   card.addEventListener("click", () => {
     updateVisibleCards();
     const clickedIndex = visibleCards.indexOf(card);
-    showPhoto(clickedIndex, "next");
-    stopSlideshow();
-    lightbox.classList.add("open");
-    document.body.style.overflow = "hidden"; // Freezes the website behind the gallery
+    openLightboxAt(clickedIndex, false);
   });
 });
 
 playAllBtn.addEventListener("click", () => {
-  updateVisibleCards();
-  if (visibleCards.length === 0) return;
-  showPhoto(0, "next");
-  lightbox.classList.add("open");
-  document.body.style.overflow = "hidden"; // Freezes the website behind the gallery
-  startSlideshow();
+  openLightboxAt(0, true);
 });
+
+// Tap or click the photo to toggle controls immediately
+lightboxImageContainer.addEventListener("click", () => {
+  if (lightbox.classList.contains("controls-hidden")) {
+    showControls();
+  } else {
+    hideControls();
+  }
+});
+
+// Reveal controls on real mouse movement (ignores touch ghost events)
+lightbox.addEventListener("pointermove", (event) => {
+  if (event.pointerType === "mouse" && lightbox.classList.contains("open")) {
+    showControls();
+  }
+});
+
+// Restart fade countdown once the cursor moves off the bottom bar
+if (lightboxBottomBar) {
+  lightboxBottomBar.addEventListener("mouseleave", resetControlsTimer);
+}
 
 lightboxPrev.addEventListener("click", (event) => {
   event.stopPropagation();
   stopSlideshow();
+  resetControlsTimer();
   showPhoto(currentIndex - 1, "prev");
 });
 
 lightboxNext.addEventListener("click", (event) => {
   event.stopPropagation();
   stopSlideshow();
+  resetControlsTimer();
   showPhoto(currentIndex + 1, "next");
 });
 
 lightboxPlayToggle.addEventListener("click", (event) => {
   event.stopPropagation();
+  resetControlsTimer();
   if (isPlaying) stopSlideshow();
   else startSlideshow();
 });
 
 lightboxClose.addEventListener("click", closeLightbox);
-lightbox.addEventListener("click", (event) => {
-  if (event.target === lightbox) closeLightbox();
+
+// Sync if the user presses Escape to exit native fullscreen
+document.addEventListener("fullscreenchange", () => {
+  if (!document.fullscreenElement && lightbox.classList.contains("open")) {
+    closeLightbox();
+  }
 });
 
 document.addEventListener("keydown", (event) => {
@@ -227,20 +314,23 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-// --- Touch Swipe Navigation ---
+// --- Touch Swipe Navigation (Left/Up = Next, Right/Down = Prev) ---
 let touchStartX = 0;
+let touchStartY = 0;
 let touchEndX = 0;
+let touchEndY = 0;
 let isPinching = false;
-const SWIPE_THRESHOLD = 50; // Minimum drag distance in pixels to trigger a change
+const SWIPE_THRESHOLD = 50;
 
 lightbox.addEventListener(
   "touchstart",
   (event) => {
     if (event.touches.length > 1) {
-      isPinching = true; // Two fingers detected: user is zooming, not swiping
+      isPinching = true;
     } else {
       isPinching = false;
       touchStartX = event.changedTouches[0].clientX;
+      touchStartY = event.changedTouches[0].clientY;
     }
   },
   { passive: true },
@@ -249,26 +339,36 @@ lightbox.addEventListener(
 lightbox.addEventListener(
   "touchend",
   (event) => {
-    if (isPinching) return; // Don't change photos when finishing a pinch-zoom
+    if (isPinching) {
+      if (event.touches.length === 0) isPinching = false;
+      return;
+    }
     touchEndX = event.changedTouches[0].clientX;
+    touchEndY = event.changedTouches[0].clientY;
     handleSwipeGesture();
   },
   { passive: true },
 );
 
 function handleSwipeGesture() {
-  const diffX = touchEndX - touchStartX;
+  // Pause swipe navigation while the user is pinch-zoomed in to inspect detail
+  if (window.visualViewport && window.visualViewport.scale > 1.05) return;
 
-  // Ignore accidental tiny taps
-  if (Math.abs(diffX) < SWIPE_THRESHOLD) return;
+  const diffX = touchEndX - touchStartX;
+  const diffY = touchEndY - touchStartY;
+
+  // Whichever axis got the longer drag wins
+  const primaryDiff = Math.abs(diffX) > Math.abs(diffY) ? diffX : diffY;
+
+  if (Math.abs(primaryDiff) < SWIPE_THRESHOLD) return;
 
   stopSlideshow();
 
-  if (diffX < 0) {
-    // Swiped left -> Move to Next photo
+  if (primaryDiff < 0) {
+    // Swiped Left or Up -> Next photo
     showPhoto(currentIndex + 1, "next");
   } else {
-    // Swiped right -> Move to Previous photo
+    // Swiped Right or Down -> Previous photo
     showPhoto(currentIndex - 1, "prev");
   }
 }
