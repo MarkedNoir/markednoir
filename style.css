@@ -638,7 +638,8 @@ a {
   align-items: center;
   justify-content: center;
   padding: 0;
-  touch-action: pinch-zoom;
+  overflow: hidden;
+  touch-action: manipulation;
   overscroll-behavior: none;
 }
 
@@ -661,7 +662,6 @@ body:has(.lightbox.open) {
   justify-content: center;
 }
 
-/* --- FULL-SCREEN DUAL-LAYER SLIDER --- */
 .lightbox-image-container {
   position: relative;
   width: 100vw;
@@ -670,7 +670,8 @@ body:has(.lightbox.open) {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  touch-action: pinch-zoom;
+  touch-action: none;
+  will-change: transform;
 }
 
 .lightbox-layer {

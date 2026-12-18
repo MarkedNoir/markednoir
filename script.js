@@ -125,6 +125,7 @@ function applySmartOrientation(img) {
 // Re-check orientation if the user physically rotates their phone
 window.addEventListener("resize", () => {
   if (!lightbox.classList.contains("open")) return;
+  resetZoom(false);
   lightboxImageContainer.querySelectorAll(".lightbox-layer").forEach(applySmartOrientation);
 });
 
@@ -146,6 +147,7 @@ function exitFullscreen() {
 
 function showPhoto(index, direction = "next") {
   if (visibleCards.length === 0 || isAnimating) return;
+  resetZoom(false);
 
   const isOpening = !lightbox.classList.contains("open");
   currentIndex = (index + visibleCards.length) % visibleCards.length;
@@ -228,6 +230,7 @@ function closeLightbox() {
   document.body.style.overflow = "";
   stopSlideshow();
   exitFullscreen();
+  resetZoom(false);
   setTimeout(() => {
     lightboxImageContainer.innerHTML = "";
     isAnimating = false;
@@ -249,6 +252,7 @@ playAllBtn.addEventListener("click", () => {
 
 // Tap or click the photo to toggle controls immediately
 lightboxImageContainer.addEventListener("click", () => {
+  if (suppressNextClick) return;
   if (lightbox.classList.contains("controls-hidden")) {
     showControls();
   } else {
@@ -314,35 +318,162 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-// --- Touch Swipe Navigation (Left/Up = Next, Right/Down = Prev) ---
+// --- Touch Swipe Navigation & Custom Pinch-to-Zoom ---
 let touchStartX = 0;
 let touchStartY = 0;
 let touchEndX = 0;
 let touchEndY = 0;
-let isPinching = false;
 const SWIPE_THRESHOLD = 50;
 
-lightbox.addEventListener(
+let zoomScale = 1;
+let panX = 0;
+let panY = 0;
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 4;
+
+let isPinching = false;
+let isPanning = false;
+let suppressNextClick = false;
+
+let pinchStartDist = 0;
+let pinchStartScale = 1;
+let pinchStartMidX = 0;
+let pinchStartMidY = 0;
+let pinchStartPanX = 0;
+let pinchStartPanY = 0;
+
+let panStartX = 0;
+let panStartY = 0;
+let panOriginX = 0;
+let panOriginY = 0;
+
+function clampPan() {
+  const maxPanX = (window.innerWidth * (zoomScale - 1)) / 2;
+  const maxPanY = (window.innerHeight * (zoomScale - 1)) / 2;
+  panX = Math.max(-maxPanX, Math.min(maxPanX, panX));
+  panY = Math.max(-maxPanY, Math.min(maxPanY, panY));
+}
+
+function applyZoomTransform(animate = false) {
+  lightboxImageContainer.style.transition = animate ? "transform 0.2s ease-out" : "none";
+  lightboxImageContainer.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${zoomScale})`;
+}
+
+function resetZoom(animate = false) {
+  zoomScale = 1;
+  panX = 0;
+  panY = 0;
+  applyZoomTransform(animate);
+}
+
+function getTouchDistance(t1, t2) {
+  return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+}
+
+function getTouchMidpoint(t1, t2) {
+  return {
+    x: (t1.clientX + t2.clientX) / 2 - window.innerWidth / 2,
+    y: (t1.clientY + t2.clientY) / 2 - window.innerHeight / 2,
+  };
+}
+
+lightboxImageContainer.addEventListener(
   "touchstart",
   (event) => {
-    if (event.touches.length > 1) {
+    if (event.touches.length === 2) {
       isPinching = true;
-    } else {
-      isPinching = false;
-      touchStartX = event.changedTouches[0].clientX;
-      touchStartY = event.changedTouches[0].clientY;
+      isPanning = false;
+      suppressNextClick = true;
+      stopSlideshow();
+
+      const t1 = event.touches[0];
+      const t2 = event.touches[1];
+      const mid = getTouchMidpoint(t1, t2);
+
+      pinchStartDist = Math.max(1, getTouchDistance(t1, t2));
+      pinchStartScale = zoomScale;
+      pinchStartMidX = mid.x;
+      pinchStartMidY = mid.y;
+      pinchStartPanX = panX;
+      pinchStartPanY = panY;
+    } else if (event.touches.length === 1) {
+      if (zoomScale > 1.02) {
+        isPanning = true;
+        panStartX = event.touches[0].clientX;
+        panStartY = event.touches[0].clientY;
+        panOriginX = panX;
+        panOriginY = panY;
+      } else {
+        isPanning = false;
+        touchStartX = event.touches[0].clientX;
+        touchStartY = event.touches[0].clientY;
+      }
     }
   },
   { passive: true },
 );
 
-lightbox.addEventListener(
+lightboxImageContainer.addEventListener(
+  "touchmove",
+  (event) => {
+    if (isPinching && event.touches.length === 2) {
+      event.preventDefault();
+      const t1 = event.touches[0];
+      const t2 = event.touches[1];
+      const dist = getTouchDistance(t1, t2);
+      const mid = getTouchMidpoint(t1, t2);
+
+      zoomScale = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, pinchStartScale * (dist / pinchStartDist)));
+
+      // Zoom directly toward the midpoint between your fingers
+      panX = mid.x - ((pinchStartMidX - pinchStartPanX) / pinchStartScale) * zoomScale;
+      panY = mid.y - ((pinchStartMidY - pinchStartPanY) / pinchStartScale) * zoomScale;
+      clampPan();
+      applyZoomTransform(false);
+    } else if (isPanning && event.touches.length === 1) {
+      const dx = event.touches[0].clientX - panStartX;
+      const dy = event.touches[0].clientY - panStartY;
+
+      if (Math.hypot(dx, dy) > 6) {
+        event.preventDefault();
+        suppressNextClick = true;
+      }
+
+      panX = panOriginX + dx;
+      panY = panOriginY + dy;
+      clampPan();
+      applyZoomTransform(false);
+    }
+  },
+  { passive: false },
+);
+
+lightboxImageContainer.addEventListener(
   "touchend",
   (event) => {
     if (isPinching) {
-      if (event.touches.length === 0) isPinching = false;
+      if (event.touches.length === 0) {
+        isPinching = false;
+        if (zoomScale <= 1.05) resetZoom(true);
+        setTimeout(() => {
+          suppressNextClick = false;
+        }, 150);
+      }
       return;
     }
+
+    if (isPanning) {
+      if (event.touches.length === 0) {
+        isPanning = false;
+        if (suppressNextClick) {
+          setTimeout(() => {
+            suppressNextClick = false;
+          }, 150);
+        }
+      }
+      return;
+    }
+
     touchEndX = event.changedTouches[0].clientX;
     touchEndY = event.changedTouches[0].clientY;
     handleSwipeGesture();
@@ -350,9 +481,14 @@ lightbox.addEventListener(
   { passive: true },
 );
 
+lightboxImageContainer.addEventListener("touchcancel", () => {
+  isPinching = false;
+  isPanning = false;
+  suppressNextClick = false;
+});
+
 function handleSwipeGesture() {
-  // Pause swipe navigation while the user is pinch-zoomed in to inspect detail
-  if (window.visualViewport && window.visualViewport.scale > 1.05) return;
+  if (zoomScale > 1.02) return;
 
   const diffX = touchEndX - touchStartX;
   const diffY = touchEndY - touchStartY;
